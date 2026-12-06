@@ -13,7 +13,6 @@ from django.templatetags import i18n, static
 from django.utils import translation
 
 from django_rusty_templates import Engine
-from django_rusty_templates.interop import NativeRegionNode
 
 MODULE = "rusty_region_builtin_tags"
 LIBRARIES = {
@@ -210,7 +209,7 @@ def test_rust_renders_the_builtin_tags(monkeypatch):
     nodes = template.nodelist
     for node_class in NATIVE_NODES:
         assert nodes.get_nodes_by_type(node_class)
-    assert len(nodes.rendering_nodes.get_nodes_by_type(NativeRegionNode)) == 1
+    assert template._is_native
 
 
 def test_replaced_builtin_stays_a_python_node():
