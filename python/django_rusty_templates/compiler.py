@@ -7,21 +7,73 @@ It never parses the native prefix or trailing native nodes.
 
 import re
 
-from django.template.base import Node, NodeList, Parser, Token, TokenType
+from django.template.base import NodeList, Parser, Token, TokenType
 from django.template.defaulttags import load
 from django.template import Origin
 
 from .diagnostics import allows_multiline_tags, get_exception_info, make_lexer
 
 
-class NativeBodyNode(Node):
-    """a compiler's body, compiled and rendered by Rust."""
+class NativeBody(NodeList):
+    """The body a compiler asked for. Rust compiled it and renders it.
 
-    def __init__(self, template):
+    A compiler, or the node it returns, may also look at the body's nodes:
+    index it, iterate it, or search it by node type. Django's nodes are built
+    for that on first use, from the same tokens the compiler saw.
+    """
+
+    def __init__(self, template, parser, start, end, tokens, count):
+        super().__init__()
         self.template = template
+        self._count = count
+        self._parser = parser
+        self._span = (start, end)
+        self._body_tokens = tokens
+        self._built = False
 
     def render(self, context):
         return self.template._render_fragment(context)
+
+    def _build(self):
+        if self._built:
+            return
+        self._built = True
+        parser = self._parser
+        tokens = self._body_tokens
+        if tokens is None:
+            tokens = parser._lex(*self._span)
+        body = Parser(tokens, origin=parser.origin)
+        body.tags = parser.tags
+        body.filters = parser.filters
+        body.extra_data = parser.extra_data
+        nodes = body.parse()
+        self.contains_nontext = nodes.contains_nontext
+        list.extend(self, nodes)
+
+    def __bool__(self):
+        # `nodelist or NodeList()` is a common test. Answer it without
+        # building Django's nodes, which would compile nested tags again.
+        return self._count > 0
+
+    def __len__(self):
+        self._build()
+        return list.__len__(self)
+
+    def __iter__(self):
+        self._build()
+        return list.__iter__(self)
+
+    def __getitem__(self, index):
+        self._build()
+        return list.__getitem__(self, index)
+
+    def __contains__(self, node):
+        self._build()
+        return list.__contains__(self, node)
+
+    def __reversed__(self):
+        self._build()
+        return list.__reversed__(self)
 
 
 class CompilerParser(Parser):
@@ -144,14 +196,25 @@ class CompilerParser(Parser):
                 start, list(parse_until), self.origin.template_name
             )
             if compiled is not None:
-                template, end, end_tag = compiled
+                template, end, end_tag, count = compiled
+                # The body's tokens, when the compiler has already seen all of
+                # them: its nodes are then built from the very same objects.
+                body = []
                 while self._tokens and self._tokens[-1]._rusty_start < end:
-                    self._tokens.pop()
+                    body.append(self._tokens.pop())
+                position = start
+                for token in body:
+                    if token._rusty_start != position:
+                        break
+                    position = token._rusty_end
+                seen = position == end
                 if not self._tokens and self._lexed_to <= end:
                     # Only the end tag is lexed for the compiler to read.
                     self._tokens[:] = self._lex(end, end_tag)
                     self._lexed_to = end_tag
-                return NodeList([NativeBodyNode(template)])
+                return NativeBody(
+                    template, self, start, end, body if seen else None, count
+                )
         self._fill()
         self._django_body = True
         return super().parse(parse_until)

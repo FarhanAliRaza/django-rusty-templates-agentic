@@ -1410,8 +1410,9 @@ pub mod django_rusty_templates {
             start: usize,
             until: Vec<String>,
             template_name: Option<String>,
-        ) -> Option<(Template, usize, usize)> {
+        ) -> Option<(Template, usize, usize, usize)> {
             let (nodes, end, source) = crate::parse::active_parse_body(start, &until)?;
+            let count = nodes.len();
             Some((
                 Template {
                     api: Api::Engine,
@@ -1430,6 +1431,7 @@ pub mod django_rusty_templates {
                 },
                 end.0,
                 end.0 + end.1,
+                count,
             ))
         }
 
